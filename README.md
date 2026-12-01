@@ -65,6 +65,10 @@ The validation data are lab-internal and not part of this repository.
 
 † Mode `improve`: the search started from a Borzoi trunk pretrained on human and mouse tracks (not the paper's model) and aimed at 1.05 × the paper's single-model number (`target_factor: 1.05`). Candidates were trained for 4 epochs; the top 3 were retrained for 10 epochs and picked on validation (`reselect_top3: final`). The base model (Borzoi + linear head) reached 0.514 on validation at 4 epochs. Runs scored 0.661, 0.615 and 0.653; only one reached 1.05 ×. The weakest run picked a constant learning rate that lost accuracy when trained longer for the final model; since then `init-run` tells the agents the final training length.
 
+What the search changed in the Borzoi model for plantGREP (orange = new module):
+
+![plantGREP before/after](docs/arch_changes_plant.png)
+
 ## Limitations
 
 - **Results can differ from run to run.** In the validation cases, the search found architectures that reach the target score. But the agents are LLMs, so each run can take a different path and end with a different architecture and score. Do not rely on a single run; run it several times (`harness/bin/chain.sh`).
