@@ -55,6 +55,7 @@ Each search started from the paper's base model and was given only the paper's n
 | XChrom | Peak accessibility for unseen cells from their RNA | auROC 0.83 | 0.826 ± 0.002 (n = 3) |
 | ZEN | Zero-shot neural decoding of unseen mice | 0.437 | 0.426 (n = 1) |
 | scooby | Single-cell RNA coverage from a cell embedding | Pearson 0.501 | 0.474 (n = 1) |
+| plantGREP † | Plant enhancer activity (tobacco leaf, 4 conditions; maize) | R² 0.6275 | 0.643 ± 0.025 (n = 3); best run 0.661 = 1.053 × |
 
 What the search changed in the base architecture (orange = new module):
 
@@ -62,15 +63,7 @@ What the search changed in the base architecture (orange = new module):
 
 The validation data are lab-internal and not part of this repository.
 
-### Beating a published model (mode `improve`)
-
-Plant enhancer activity (plantGREP STARR-seq: tobacco leaf under four conditions and maize protoplasts, mean test R² over the five targets). The search started from a Borzoi trunk pretrained on human and mouse tracks with a new linear head, and aimed at 1.05 × the paper's single-model number (`target_factor: 1.05`). Candidates were trained for 4 epochs; the top 3 were retrained for 10 epochs and picked on validation (`reselect_top3: final`).
-
-| Paper's performance | Base model (val, 4 epochs) | Searched model, test (3 runs) | Best run |
-|---|---|---|---|
-| R² 0.6275 | 0.514 | 0.643 ± 0.025 (0.661, 0.615, 0.653) | 0.661 = 1.053 × the paper |
-
-Only one of the three runs reached 1.05 ×. The weakest run picked a constant learning rate that lost accuracy when trained longer for the final model; since then `init-run` tells the agents the final training length.
+† Mode `improve`: the search started from a Borzoi trunk pretrained on human and mouse tracks (not the paper's model) and aimed at 1.05 × the paper's single-model number (`target_factor: 1.05`). Candidates were trained for 4 epochs; the top 3 were retrained for 10 epochs and picked on validation (`reselect_top3: final`). The base model (Borzoi + linear head) reached 0.514 on validation at 4 epochs. Runs scored 0.661, 0.615 and 0.653; only one reached 1.05 ×. The weakest run picked a constant learning rate that lost accuracy when trained longer for the final model; since then `init-run` tells the agents the final training length.
 
 ## Limitations
 
