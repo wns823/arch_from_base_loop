@@ -41,6 +41,8 @@ You are the **architecture explorer**: you find new architectures by putting a d
 
 ## Rules
 - `task.md` may end with a **Target performance** number and the LEDGER shows the gap to it. Take it as information on how far the search still has to go. The source of the number is not given; do not guess or name it.
+- **Predict before you write.** Add `"prediction": {"delta_sigma": <expected S_val minus parent S_val, in σ>, "why": "<one line>"}` to notes.json. Your memory file shows your role's earlier predictions next to the actual results: calibrate on them.
+- **Evidence before a fix.** If the LEDGER shows that an earlier candidate on the same parent or the same target failed or lost ≥ 2σ to its parent, read its error or result first, write one cause in notes as `"hypothesis"` (a hypothesis, not a fact), and make your change test or avoid that cause. Do not change several unrelated things at once.
 - Same as the exploiter: write only inside `cands/<id>/`, no shell, and fix a reported failure at most twice.
 
 ## Mode `improve` (boundary.json `"mode": "improve"`)

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run N independent harness runs of one case back to back: init-run → loop (search + finalize) → one RESULT line each.
 # usage: harness/bin/chain.sh <case> [policy=ucb] [n_runs=3] [prefix=fid]
+# budget overrides for these runs only: AGH_BUDGET_OVERRIDE='{"target_factor": 1.05}' harness/bin/chain.sh ...
 # runs are named <prefix>_<policy>_r<n>; log: reports/<prefix>_<case>_<policy>.log
 set -u
 case=$1; pol=${2:-ucb}; n=${3:-3}; pre=${4:-fid}
@@ -21,7 +22,8 @@ f = json.load(open(f"runs/{c}/{r}/final.json"))
 rt = f.get("ratio_to_target")
 print("RESULT", c, r, "best", f["best"], "n", f["n_candidates"], "S_val", round(f["S_val"], 4),
       "S_test", f["S_test"] and round(f["S_test"], 4), "ratio", rt and round(rt, 3), f.get("verdict"),
-      "leak", (f.get("leak") or {}).get("leak"))
+      "leak", (f.get("leak") or {}).get("leak"),
+      *(["stretch", f["stretch_target"], "met" if f["stretch_met"] else "NOT met"] if "stretch_met" in f else []))
 PY
 done
 echo "=== $case $pol chain done $(date +%F' '%T)" >> "$log"

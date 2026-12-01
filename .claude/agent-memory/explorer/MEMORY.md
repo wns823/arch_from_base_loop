@@ -15,3 +15,5 @@ The loop writes `runs/<case>/<run>/memory/explorer.md` before every explorer cal
 ## Source
 
 `cands/*/notes.json` and `result.json`, gains from `choice_gains`, module choices from `eff_axes`, and σ and the target from `state.json` and `boundary.json`.
+
+- (2026-11-26) "Your role's predictions so far": every candidate of this role with notes.prediction.delta_sigma, next to the actual change to its parent in σ (FAILED if it failed), with mean bias, mean |error| and sign hits.

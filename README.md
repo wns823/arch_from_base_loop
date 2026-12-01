@@ -62,6 +62,16 @@ What the search changed in the base architecture (orange = new module):
 
 The validation data are lab-internal and not part of this repository.
 
+### Beating a published model (mode `improve`)
+
+Plant enhancer activity (plantGREP STARR-seq: tobacco leaf under four conditions and maize protoplasts, mean test R² over the five targets). The search started from a Borzoi trunk pretrained on human and mouse tracks with a new linear head, and aimed at 1.05 × the paper's single-model number (`target_factor: 1.05`). Candidates were trained for 4 epochs; the top 3 were retrained for 10 epochs and picked on validation (`reselect_top3: final`).
+
+| Paper's performance | Base model (val, 4 epochs) | Searched model, test (3 runs) | Best run |
+|---|---|---|---|
+| R² 0.6275 | 0.514 | 0.643 ± 0.025 (0.661, 0.615, 0.653) | 0.661 = 1.053 × the paper |
+
+Only one of the three runs reached 1.05 ×. The weakest run picked a constant learning rate that lost accuracy when trained longer for the final model; since then `init-run` tells the agents the final training length.
+
 ## Limitations
 
 - **Results can differ from run to run.** In the validation cases, the search found architectures that reach the target score. But the agents are LLMs, so each run can take a different path and end with a different architecture and score. Do not rely on a single run; run it several times (`harness/bin/chain.sh`).

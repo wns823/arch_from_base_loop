@@ -50,7 +50,8 @@ Only `train_samples` is required.
 | `notes_for_agents` | none | A list of constraints or ideas shown to every agent ("keep the encoder", "must stay causal") |
 | `final_train_samples` | = `train_samples` | Retrain the selected model with a longer budget before the single test score |
 | `final_extra_args` | none | Extra trainer flags for the final training |
-| `reselect_top3` | false | Retrain the top 3 with a second seed and pick the best mean |
+| `reselect_top3` | false | `true`: retrain the top 3 with a second seed and pick the best mean. `final`: retrain the top 3 at `final_train_samples` and pick by that val score (use it when the final training is much longer than the search budget) |
+| `target_factor` | 1 | Aim beyond the target: agents see target × this (e.g. 1.05). `final.json` still reports the ratio to the original target, plus `stretch_met` |
 | `mode` | `improve` | `reproduce` turns on the paper-reproduction rules: date-capped web search, leak check, and required gate fields |
 | `trainer` | `trainer.py` | Trainer file name, in `cases/<name>/` or `harness/` |
 | `ssa_protocol`, `reward_mode` | 2, `delta` | Search-space format and bandit reward. Keep the defaults |
@@ -79,6 +80,7 @@ Only `train_samples` is required.
 | `AGH_MODEL` | `opus` | Claude model for the agents |
 | `AGH_POLICY` | `ucb` | Who to call next: `ucb`, `alternate`, `exploiter` |
 | `AGH_WEAVE`, `AGH_WEAVE_PY` | on, `~/miniforge3/bin/python` | Mirror agent calls to W&B Weave using a separate Python with `weave`. Skipped if that Python is missing |
+| `AGH_BUDGET_OVERRIDE` | none | JSON merged into `budget.yaml` at `init-run`, e.g. `'{"target_factor": 1.05, "reselect_top3": "final"}'`. Recorded in the run's `boundary.json` |
 | `AGH_PYTHON` | `.venv/bin/python` | Python used by `agh` and inside the sandbox |
 
 ## Run folder
@@ -99,7 +101,7 @@ Only `train_samples` is required.
 
 ## Rules the code enforces
 
-- **Run length:** at most `candidates_per_run` candidates. A run stops early after two search-space revisions in a row bring no gain, and allows at most five revisions.
+- **Run length:** at most `candidates_per_run` candidates. A run stops early after two search-space revisions in a row bring no gain, and allows at most five revisions. With a `target` it does not stop early while the best S_val is below the target (× `target_factor`); it runs to `candidates_per_run`.
 - **Bandit:** UCB over explorer and exploiter with reward clip((score − best)/σ, −1, +3); a failed candidate gets −2 (exploiter) or −1 (explorer). When an exploiter candidate gains, the explorer candidate whose module it tuned (nearest explorer among its last 3 parents) gets half of that reward as extra credit. Each agent gets at least 2 of every 8 candidates.
 - **Sandbox:** bubblewrap, with no network and one GPU. A size check runs before training.
 - **Access:** agents read only their own run folder and write only the candidate files. There is no memory across runs.

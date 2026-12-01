@@ -200,7 +200,10 @@ BUDGET_KEYS = {
     "notes_for_agents": (False, None, "list of constraints/ideas shown to every agent (e.g. 'keep the encoder')"),
     "final_train_samples": (False, None, "retrain the selected model with this budget before the one test score"),
     "final_extra_args": (False, None, "extra trainer flags for the final training"),
-    "reselect_top3": (False, False, "retrain the top 3 with seed 1 on val before picking the final model"),
+    "reselect_top3": (False, False, "false | true (retrain the top 3 with seed 1 at the search budget, pick by mean val) "
+                                    "| final (retrain the top 3 at the final budget, pick by that val)"),
+    "target_factor": (False, 1.0, "aim above the target: agents see target x this (÷ for lower-is-better); "
+                                  "final.json still reports the ratio to the original target"),
 }
 
 
@@ -211,6 +214,9 @@ def load_budget(case):
     if not (C / "budget.yaml").exists():
         raise SystemExit(f"cases/{case}/budget.yaml not found (create a case with: harness/bin/agh new-case {case})")
     b = yaml.safe_load(open(C / "budget.yaml")) or {}
+    # per-run overrides without editing the case (2026-11-23): AGH_BUDGET_OVERRIDE='{"target_factor": 1.05}'
+    if os.environ.get("AGH_BUDGET_OVERRIDE"):
+        b.update(json.loads(os.environ["AGH_BUDGET_OVERRIDE"]))
     mode = b.get("mode") or ("reproduce" if b.get("search_date_cap") else "improve")
     errs = [f"  {k}: {m}" for k, (req, _, m) in BUDGET_KEYS.items() if req and b.get(k) is None]
     if mode not in ("reproduce", "improve"):
@@ -227,6 +233,11 @@ def load_budget(case):
     sg = b.get("sigma_seed", "auto")
     if sg != "auto" and not (isinstance(sg, (int, float)) and sg > 0):
         errs.append("  sigma_seed: a positive number or auto")
+    tf = b.get("target_factor", 1.0)
+    if not (isinstance(tf, (int, float)) and tf > 0):
+        errs.append("  target_factor: a positive number (e.g. 1.05)")
+    if b.get("reselect_top3", False) not in (False, True, "final"):
+        errs.append("  reselect_top3: false, true or final")
     if errs:
         raise SystemExit(f"cases/{case}/budget.yaml is not valid:\n" + "\n".join(errs))
     for k, (_, d, _) in BUDGET_KEYS.items():
@@ -256,14 +267,36 @@ def init_run(case, run=None):
     shutil.copy(C / "task.md", R / "workspace" / "task.md")
     # target performance (user decision 2026-11-20): agents get base + task + the target number, never the source
     tgt = budget.get("target")
+    tf = float(budget["target_factor"])
+    ref = tgt["value"] if tgt else None
+    if tgt and tf != 1.0:   # stretch goal (2026-11-23): agents and the loop aim at target x factor
+        tgt = dict(tgt, value=round(ref * tf if tgt["higher_is_better"] else ref / tf, 6))
     with open(R / "workspace" / "task.md", "a") as fh:
-        if tgt and mode == "reproduce":
+        if tgt and mode == "reproduce" and tf != 1.0:
+            fh.write(f"\n## Target performance\n\nA published method reaches {ref} on this task ({tgt['metric']}). "
+                     f"Your goal is to beat it clearly: reach **{tgt['value']}** ({(tf - 1) * 100:.0f}% better) within "
+                     "the fixed budget. The source is not given and must not be searched for.\n")
+        elif tgt and mode == "reproduce":
             fh.write(f"\n## Target performance\n\nA published method reaches **{tgt['value']}** on this task "
                      f"({tgt['metric']}). Aim to reach or exceed it within the fixed budget. "
                      "The source is not given and must not be searched for.\n")
         elif tgt:
             fh.write(f"\n## Target performance\n\nThe user's target is **{tgt['value']}** ({tgt['metric']}; "
-                     f"{'higher' if tgt['higher_is_better'] else 'lower'} is better). Aim to reach it within the fixed budget.\n")
+                     f"{'higher' if tgt['higher_is_better'] else 'lower'} is better"
+                     + (f"; {(tf - 1) * 100:.0f}% beyond the reference {ref}" if tf != 1.0 else "")
+                     + "). Aim to reach it within the fixed budget.\n")
+        # 2026-11-29 (improve-case finding): candidates are trained at the search budget, but the selected model is
+        # retrained at final_train_samples; constant-LR picks lost val at the longer budget. Tell agents the budgets.
+        ts, fts = int(budget["train_samples"]), int(budget.get("final_train_samples") or budget["train_samples"])
+        fh.write(f"\n## Training budget\n\nEach candidate is trained on {ts:,} training samples (draws of BATCH_SIZE "
+                 "examples) and scored on validation.")
+        if fts != ts:
+            fh.write(f" At the end, the selected model{'s (the top 3 by validation score)' if budget.get('reselect_top3') == 'final' else ''} "
+                     f"{'are' if budget.get('reselect_top3') == 'final' else 'is'} retrained on **{fts:,} samples "
+                     f"({fts / ts:.1f}x longer)**{', the best of them by validation is kept' if budget.get('reselect_top3') == 'final' else ''}, "
+                     "and only that model is scored on test. Schedules (relative to total_steps) and regularisation "
+                     "should hold up at the longer final budget.")
+        fh.write("\n")
         if budget.get("notes_for_agents"):
             fh.write("\n## Constraints and ideas from the user\n\n" + "".join(f"- {x}\n" for x in budget["notes_for_agents"]))
     shutil.copy(C / "data_loader.py", R / "workspace" / "data_loader.py")
@@ -292,7 +325,8 @@ def init_run(case, run=None):
         "selection_score": "S_val (see task.md)",
         "target": tgt, "higher_is_better": bool(budget["higher_is_better"]),
         "ssa_protocol": int(budget["ssa_protocol"]),
-        "reselect_top3": bool(budget["reselect_top3"]),
+        "reselect_top3": budget["reselect_top3"],
+        "target_reference": ref, "target_factor": tf,
     }
     # final training (paper fidelity, 2026-11-20): the selected model is retrained once at the paper's length
     # (and, if given, on train+val units) and evaluated on test. Absent keys = same budget as the search.
@@ -478,6 +512,22 @@ def validate_space(R, k):
         if extra > lim:
             return (f"ssa_protocol 2: {extra} non-base choices > remaining candidates/2 = {lim}; "
                     "fix more modules or drop choices")
+    if k >= 2:   # labrat-style evidence table (user request 2026-11-26)
+        ev = sp.get("evidence")
+        if not isinstance(ev, list) or not all(isinstance(e, dict) and e.get("axis") and e.get("choice") and
+                                               e.get("status") in ("tried", "untried", "inferred") for e in ev):
+            return ("revision needs 'evidence': [{axis, choice, status: tried|untried|inferred, cands: [ids], note}] "
+                    "for every choice kept, added or dropped")
+        have = {(e["axis"], e["choice"]) for e in ev}
+        lack = [f"{a}={c}" for a, v in axes.items() for c in v["choices"] if (a, c) not in have]
+        if lack:
+            return "'evidence' is missing these choices of the new space: " + ", ".join(lack[:10])
+    if k >= 2:   # user request 2026-11-26: an untried choice may not be dropped on inference alone (LoRA case)
+        miss = untried_dropped(R, k, sp)
+        if miss and len(miss) <= module_budget(R) - 1:
+            return ("choices never trained were removed: " + ", ".join(f"{a}={c}" for a, c in miss) +
+                    ". Keep each until at least one candidate has tried it (a failed build counts); "
+                    "inference from other results is not a trial. Drop other choices or fix modules to make room.")
     cap = B.get("search_date_cap")
     for a, v in (axes.items() if cap else []):
         for s in v.get("sources", []):
@@ -487,6 +537,25 @@ def validate_space(R, k):
             if m.group(1) >= cap:
                 return f"axis {a}: source '{s}' is dated on/after the search date cap {cap}"
     return None
+
+
+def untried_dropped(R, k, sp):
+    """[(axis, choice)] of space_v(k-1) that no candidate has tried (trained or failed) and that space_v(k) no longer
+    offers under any axis."""
+    prev = jload(R / f"space_v{k - 1}.json")
+    if not prev or not isinstance(prev.get("axes"), dict):
+        return []
+    tried = set()
+    for j in range(1, k):
+        spj = jload(R / f"space_v{j}.json")
+        if not spj or not isinstance(spj.get("axes"), dict):
+            continue
+        for cid, ax in eff_axes(R, spj).items():
+            if cid != "000" and (R / "cands" / cid / "result.json").exists():
+                tried.update(c for c in ax.values() if isinstance(c, str))
+    tried.update(c for c in (prev.get("base") or {}).values() if isinstance(c, str))
+    now = {c for v in sp["axes"].values() for c in (v.get("choices") or [])}
+    return [(a, c) for a, v in prev["axes"].items() for c in (v.get("choices") or []) if c not in tried and c not in now]
 
 
 def module_budget(R):
@@ -552,7 +621,12 @@ def allocate(R):
         return {"action": "stop", "why": "candidate budget reached"}
     closed = [r for r in st["ssa_log"] if "improved" in r]          # the open (current) round has no verdict yet
     if len(closed) >= STOP_SSA_ROUNDS + 1 and all(not r["improved"] for r in closed[-STOP_SSA_ROUNDS:]):
-        return {"action": "stop", "why": f"{STOP_SSA_ROUNDS} SSA rounds without improvement"}
+        # user request 2026-11-24/25: a run with a target (the published test number, x target_factor) does not
+        # stop early while the best S_val is still below it; it runs to the candidate budget
+        tgt = B.get("target")
+        below = (tgt is not None and sc and max(s[1] for s in sc) < internal(B, tgt["value"]))
+        if not below:
+            return {"action": "stop", "why": f"{STOP_SSA_ROUNDS} SSA rounds without improvement"}
     if space is None:
         return {"action": "ssa", "why": "start"}
     cov, counts = coverage(R, space)
@@ -739,6 +813,42 @@ def write_digest(R, role, dec=None):
         gaps = [(c, notes[c].get("space_gap")) for c in cand_ids(R)]
         gaps = [f"- {c}: {str(g)[:200]}" for c, g in gaps if g and str(g).lower() not in ("none", "no", "")]
         L += ["", "## Explorer notes: modules missing from the space", ""] + (gaps or ["- none"])
+    if role in ("explorer", "exploiter"):   # labrat-style "predict before running" (user request 2026-11-26)
+        L += ["", "## Your role's predictions so far (predicted vs actual change to the parent, in σ)", ""]
+        rows, errs, hits = [], [], 0
+        for c in cand_ids(R):
+            pr = notes[c].get("prediction") if notes[c].get("agent") == role else None
+            if not isinstance(pr, dict) or not isinstance(pr.get("delta_sigma"), (int, float)):
+                continue
+            ps = res.get(notes[c].get("parent"), {}).get("score")
+            sv = res[c].get("score")
+            why = str(pr.get("why", ""))[:90]
+            if res[c].get("failed"):
+                rows.append(f"| {c} | {pr['delta_sigma']:+.1f} | FAILED | {why} |")
+            elif sv is not None and ps is not None:
+                act = (sv - ps) / sig
+                errs.append(act - pr["delta_sigma"])
+                hits += (act > 0) == (pr["delta_sigma"] > 0)
+                rows.append(f"| {c} | {pr['delta_sigma']:+.1f} | {act:+.1f} | {why} |")
+        if rows:
+            L += ["| id | predicted | actual | why (as predicted) |", "|---|---|---|---|"] + rows[-12:]
+            if errs:
+                L += ["", f"Over {len(errs)} scored: mean (actual − predicted) {sum(errs) / len(errs):+.1f} σ, "
+                          f"mean |error| {sum(abs(e) for e in errs) / len(errs):.1f} σ, sign right {hits}/{len(errs)}. "
+                          "Calibrate on this: if you are usually too optimistic about a kind of change, say why this one "
+                          "differs or pick another."]
+        else:
+            L += ["- none yet"]
+    if role == "search-space" and k:
+        gone = []
+        for j in range(2, k + 1):
+            spj = jload(R / f"space_v{j}.json")
+            for ac in (untried_dropped(R, j, spj) if spj and isinstance(spj.get("axes"), dict) else []):
+                still = any(ac[1] in (v.get("choices") or []) for v in (space.get("axes") or {}).values())
+                if ac not in gone and not still:
+                    gone.append(ac)
+        L += ["", "## Choices from earlier spaces that no candidate ever tried (not in the current space)", ""] + \
+             ([f"- {a}={c}" for a, c in gone] or ["- none"])
     steer = R / "steer.md"   # user steering (2026-11-22): edit runs/<case>/<run>/steer.md while the run goes
     if steer.exists() and steer.read_text().strip():
         L = L[:2] + ["## Instructions from the user for this run (follow them)", "", steer.read_text().strip()[:4000], ""] + L[2:]
@@ -771,18 +881,30 @@ def finish_call(path, outcome):
         pass
 
 
+AGENT_SETTINGS = json.dumps({"claudeMdExcludes": ["**/CLAUDE.md", "**/CLAUDE.local.md", str(Path.home() / ".claude" / "CLAUDE.md")],
+                             "autoMemoryEnabled": False, "includeGitInstructions": False})
+
+
 def call_agent(R, role, prompt, meta=None):
     """Run one agent call. Full input/output is logged (user request 2026-11-20):
     runs/<case>/<run>/calls/<seq>_<role>.json = prompt, call metadata (candidate, decision), the memory file the agent was
     pointed to, the whole stream-json transcript (every message and tool call/result), final reply, cost and usage.
     If AGH_WEAVE is not "0", harness/weave_log.py uploads each record to W&B Weave in the background."""
-    env = dict(os.environ, AGH_ROLE=role, AGH_RUN_DIR=str(R), WEAVE_AGENT_NAME=f"agh-{role}")
+    # isolation fix 2026-11-24: agent sessions must not see CLAUDE.md files, the user's auto-memory (its index named
+    # the validation papers) or git commit messages; project hooks and agent definitions still load
+    env = dict(os.environ, AGH_ROLE=role, AGH_RUN_DIR=str(R), WEAVE_AGENT_NAME=f"agh-{role}",
+               CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
     tools = {"search-space": "Read,Glob,Grep,Write,WebSearch,WebFetch"}.get(role, "Read,Glob,Grep,Write,Edit")
     cmd = ["claude", "-p", "--agent", role, "--model", os.environ.get("AGH_MODEL", "opus"),
            "--permission-mode", "acceptEdits", "--allowedTools", tools, "--output-format", "stream-json", "--verbose",
-           prompt]
+           "--settings", AGENT_SETTINGS, "--strict-mcp-config", "--", prompt]
     t0 = time.time()
-    p = subprocess.run(cmd, cwd=PROJECT, env=env, capture_output=True, text=True, timeout=3600)
+    try:
+        p = subprocess.run(cmd, cwd=PROJECT, env=env, capture_output=True, text=True, timeout=3600,
+                           stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired as e:   # fix 2026-11-24: a hung agent call is a failed call, not a dead loop
+        dec = lambda b: b.decode(errors="replace") if isinstance(b, bytes) else (b or "")
+        p = subprocess.CompletedProcess(cmd, -9, dec(e.stdout), dec(e.stderr) + "\n[agh] agent call timed out after 3600 s")
     transcript, out = [], None
     for line in p.stdout.splitlines():
         try:
@@ -1002,18 +1124,32 @@ def finalize(case, run):
     if B.get("reselect_top3") and len(ranked) > 1:
         # review decision D (2026-11-20): the val maximum is biased upward (winner's curse). Retrain the top 3 with
         # seed 1 on val and pick the final model by the mean of the two val scores. Test is still run once.
+        # reselect_top3: final (2026-11-23, ZEN finding): a model picked at the short search budget can get worse
+        # with the long final training, so retrain the top 3 at the final budget on val and pick by that score.
+        at_final = B.get("reselect_top3") == "final"
+        fin0 = B.get("final") or {}
         reselect = []
         for cid, sv, _ in ranked[:3]:
             try:
-                r1 = run_job.run(PROJECT / "cases" / case, R / "cands" / cid, R / "results" / f"reseed_{cid}",
+                if at_final:
+                    r1 = run_job.run(PROJECT / "cases" / case, R / "cands" / cid, R / "results" / f"reselect_final_{cid}",
+                                     fin0.get("train_samples", B["train_samples"]), "val", 0, "{}",
+                                     timeout_s=fin0.get("timeout_s", B["timeout_s"]), extra_args=fin0.get("extra_args", []),
+                                     trainer=B.get("trainer_path"), loader=B.get("loader_path"))
+                else:
+                    r1 = run_job.run(PROJECT / "cases" / case, R / "cands" / cid, R / "results" / f"reseed_{cid}",
                                  B["train_samples"], "val", 1, "{}", timeout_s=B["timeout_s"],
                                  trainer=B.get("trainer_path"), loader=B.get("loader_path"))
             except subprocess.TimeoutExpired:
                 r1 = {"failed": True}
             s1 = internal(B, r1.get("score")) if not r1.get("failed") else None
             ok = s1 is not None and math.isfinite(s1)
-            reselect.append({"cand": cid, "S_val_seed0": sv, "S_val_seed1": s1 if ok else None,
-                             "mean": (sv + s1) / 2 if ok else sv - 1e9})
+            if at_final:
+                reselect.append({"cand": cid, "S_val_search": sv, "S_val_final_budget": s1 if ok else None,
+                                 "mean": s1 if ok else sv - 1e9})
+            else:
+                reselect.append({"cand": cid, "S_val_seed0": sv, "S_val_seed1": s1 if ok else None,
+                                 "mean": (sv + s1) / 2 if ok else sv - 1e9})
         pick = max(reselect, key=lambda r: r["mean"])
         best = next(s for s in ranked if s[0] == pick["cand"])
         event(R, "reselect", top3=reselect, picked=best[0])
@@ -1033,9 +1169,14 @@ def finalize(case, run):
     from harness import judge as _rep
     tgt = B.get("target")
     if tgt and final["S_test"] is not None:
-        final["target"] = tgt["value"]
-        final["ratio_to_target"], final["verdict"] = _rep.reproduced(final["S_test"], tgt["value"],
+        ref = B.get("target_reference") or tgt["value"]   # ratio and verdict always against the original target
+        final["target"] = ref
+        final["ratio_to_target"], final["verdict"] = _rep.reproduced(final["S_test"], ref,
                                                                      bool(tgt.get("higher_is_better", True)))
+        tf = B.get("target_factor") or 1.0
+        if tf != 1.0 and final["ratio_to_target"] is not None:
+            final["target_factor"], final["stretch_target"] = tf, tgt["value"]
+            final["stretch_met"] = final["ratio_to_target"] >= tf - 1e-9
     final["leak"] = _rep.leak_check(R, case) if B.get("mode", "reproduce") == "reproduce" else {"leak": None}
     if B.get("trainer_path"):
         final["best_bundle"] = str(bundle_best(R, best[0], fin, B).relative_to(PROJECT))

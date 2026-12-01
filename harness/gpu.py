@@ -187,7 +187,7 @@ def lease(*, min_free_mb: int = 12000, wait_s: float = 3600, poll_s: float = 30,
         try:
             while True:
                 gpu = choose(lister(), min_free_mb=min_free_mb, prefer=prefer_idx)
-                if gpu is not None:
+                if gpu is not None and not other_users_on(gpu.uuid):   # 2026-11-26: never share a card with others
                     fh.write(f"{os.getpid()} {gpu.index} {gpu.uuid}\n")
                     fh.flush()
                     yield gpu

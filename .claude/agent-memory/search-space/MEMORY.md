@@ -14,3 +14,5 @@ The loop writes `runs/<case>/<run>/memory/search-space.md` before every search-s
 ## Source
 
 `state.json` (`ssa_log`), `space_v*.json`, `cands/*/notes.json` and `result.json`, and `choice_gains`.
+
+- (2026-11-26) "Choices from earlier spaces that no candidate ever tried": choices dropped from any earlier space without a trained or failed candidate and not in the current space.
