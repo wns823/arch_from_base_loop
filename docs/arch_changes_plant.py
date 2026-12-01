@@ -47,8 +47,8 @@ def chain(x, y, items, h=0.6, gap=0.22):
         x += w + gap
 
 
-ax.text(0.2, 1.7, "plantGREP", fontsize=16, fontweight="bold", color=INK, va="center")
-ax.text(0.2, 2.15, "plant enhancer\nactivity, 5 targets", fontsize=11, color=GRAY, va="center")
+ax.text(0.2, 1.5, "Plant\nenhancers", fontsize=16, fontweight="bold", color=INK, va="center")
+ax.text(0.2, 2.25, "Jores et al. 2026\n5 of its targets", fontsize=11, color=GRAY, va="center")
 
 # legend
 box(8.0, 5.16, 0.4, 0.26, "", NEW); label(8.48, 5.29, "new")
@@ -83,7 +83,7 @@ t = 3.95
 box(1.6, t, 2.6, 0.5, "Huber loss on per-target\nstandardized error", NEW, 10)
 box(4.4, t, 1.85, 0.5, "weight EMA 0.999", NEW, 10)
 label(6.45, t + 0.25, "LR 5e-4 · batch 32 · weight decay 0.05 · warm-up 10%", color=INK)
-label(1.6, t + 0.85, "validation R² 0.634 (4 epochs) → 0.659 (10 epochs)      test R² 0.661 = 1.053 × the paper's 0.6275",
+label(1.6, t + 0.85, "validation R² 0.634 (4 epochs) → 0.659 (10 epochs)      test R² 0.661 = 1.053 × plantGREP (paper, 0.6275)",
       style="italic", fontweight="bold", color="#8A4510")
 
 fig.savefig(sys.argv[1], dpi=220, facecolor="white")

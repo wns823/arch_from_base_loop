@@ -2,20 +2,21 @@
 
 **An agent loop that searches architectures for your model until it reaches a target score.** You bring a working model, its data, a scoring function and a target number. Claude agents propose new architectures and training settings. The harness trains and scores each one in a sandbox, and the scores decide what to try next. At the end, the best model is retrained and scored once on your test split.
 
-We validated it by reproducing published models from their base architectures, with the agents given only the paper's number ([results](#validation)).
+We validated it by reproducing published models from their base architectures, with the agents given only the paper's number ([results](#validation)), and by surpassing a published plant enhancer model with an architecture search and fine-tuning of a pretrained Borzoi ([results](#architecture-search--fine-tuning-from-a-pretrained-model)).
 
 ## How it works
 
 ![Agent loop](docs/agent_loop.png)
 
-1. **Input:** your base model, a task description, the data loader and scorer, and the target.
-2. **Search-space agent:** decides which modules stay fixed, which get swapped and which settings get tuned. It can search the web.
+1. **Input:** your base model, a task description, the data loader and scorer, and the target: a published number to reach (`mode: reproduce`) or to beat by a margin such as 1.05 × (`mode: improve`, `target_factor`). The agents see the number but not its source.
+2. **Search-space agent:** decides which modules stay fixed, which get swapped and which settings get tuned. It can search the web. When it revises the space, it must give the evidence for each choice, and it cannot drop a choice that no candidate has tried yet.
 3. **Bandit:** picks whose turn it is. Each turn trains one new model.
    - **Exploiter:** tunes a top model's settings (learning rate, weight decay, width).
    - **Explorer:** swaps in a module, e.g. concatenation → FiLM, or CNN → dilated CNN.
+   - Before writing a candidate, each predicts its gain; the next call shows its past predictions next to the actual results.
 4. **Sandbox:** trains the candidate and scores it on val. Agent code never runs outside the sandbox.
-5. **Ledger:** records every candidate and score. The loop calls the search-space agent again when progress stalls or the space is mostly tried.
-6. **Finalize:** retrains the best val model, scores test once, and writes `final.json` and `best/`.
+5. **Ledger:** records every candidate and score. The loop calls the search-space agent again when progress stalls or the space is mostly tried. While the best score is below the target, the run does not stop early.
+6. **Finalize:** retrains the best val model, scores test once, and writes `final.json` and `best/`. When the final training is longer than the search budget, it can retrain the top 3 at that length and keep the one best on val (`reselect_top3: final`); the agents are told both lengths up front.
 
 The loop itself is plain Python (`harness/driver.py`). Agents write only search spaces and model code, and each call is a fresh `claude -p` session that sees only its own run. Before each call, the loop writes the agent a summary of the run so far; `.claude/agent-memory/` specifies what goes into it.
 
@@ -55,7 +56,6 @@ Each search started from the paper's base model and was given only the paper's n
 | XChrom | Peak accessibility for unseen cells from their RNA | auROC 0.83 | 0.826 ± 0.002 (n = 3) |
 | ZEN | Zero-shot neural decoding of unseen mice | 0.437 | 0.426 (n = 1) |
 | scooby | Single-cell RNA coverage from a cell embedding | Pearson 0.501 | 0.474 (n = 1) |
-| plantGREP † | Plant enhancer activity (tobacco leaf, 4 conditions; maize) | R² 0.6275 | 0.643 ± 0.025 (n = 3); best run 0.661 = 1.053 × |
 
 What the search changed in the base architecture (orange = new module):
 
@@ -63,11 +63,24 @@ What the search changed in the base architecture (orange = new module):
 
 The validation data are lab-internal and not part of this repository.
 
-† Mode `improve`: the search started from a Borzoi trunk pretrained on human and mouse tracks (not the paper's model) and aimed at 1.05 × the paper's single-model number (`target_factor: 1.05`). Candidates were trained for 4 epochs; the top 3 were retrained for 10 epochs and picked on validation (`reselect_top3: final`). The base model (Borzoi + linear head) reached 0.514 on validation at 4 epochs. Runs scored 0.661, 0.615 and 0.653; only one reached 1.05 ×. The weakest run picked a constant learning rate that lost accuracy when trained longer for the final model; since then `init-run` tells the agents the final training length.
+### Architecture search + fine-tuning from a pretrained model
 
-What the search changed in the Borzoi model for plantGREP (orange = new module):
+Jores et al. (2026, [bioRxiv 10.64898/2026.04.26.720828](https://doi.org/10.64898/2026.04.26.720828)) measured enhancer activity of plant DNA with STARR-seq and trained **plantGREP**, a CNN that predicts it from 170-bp sequences. We took one part of their task: activity in tobacco leaves under four conditions (light, dark, warm, cold) and in maize leaf protoplasts, scored as the mean test R² over these 5 targets on the paper's split. plantGREP reaches 0.6275 there (computed from the authors' published single-model predictions).
 
-![plantGREP before/after](docs/arch_changes_plant.png)
+Instead of the paper's model, the search started from Borzoi (pretrained on human and mouse genome tracks) with a new linear head, and had to reach 1.05 × plantGREP (`mode: improve`, `target_factor: 1.05`). The agents changed both the architecture and the fine-tuning recipe. Candidates were trained for 4 epochs; the top 3 were retrained for 10 epochs and picked on validation (`reselect_top3: final`).
+
+| Model | Test mean R² (5 targets) |
+|---|---|
+| plantGREP (paper) | 0.6275 |
+| Borzoi + linear head, before the search | 0.514 (validation, 4 epochs) |
+| After the search, 3 runs | 0.643 ± 0.025 (0.661, 0.615, 0.653) |
+| Best run | **0.661 = 1.053 × plantGREP** |
+
+Only one of the three runs reached 1.05 ×. The weakest run picked a constant learning rate that lost accuracy when trained longer for the final model; since then `init-run` tells the agents the final training length.
+
+What the search changed in Borzoi (orange = new module):
+
+![Borzoi before/after for plant enhancers](docs/arch_changes_plant.png)
 
 ## Limitations
 
